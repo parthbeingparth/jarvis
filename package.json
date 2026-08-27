@@ -1,0 +1,30 @@
+{
+  "name": "jarvis",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Iron Man-inspired local AI assistant with voice and HUD",
+  "scripts": {
+    "dev": "./scripts/dev.sh",
+    "dev:hud": "npm run dev --workspace=apps/hud",
+    "dev:orchestrator": "cd apps/orchestrator && ../../.venv/bin/python -m uvicorn jarvis_orchestrator.main:app --reload --port 8765",
+    "bootstrap": ".venv/bin/python scripts/bootstrap/setup.py",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "cd apps/orchestrator && ../../.venv/bin/python -m pytest tests/ -v",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:screenshots": "playwright test --grep @screenshot",
+    "self-test": "node scripts/self-test/run.js",
+    "package": "npm run build:voice && npm run package --workspace=apps/hud",
+    "package:app": "npm run build:voice && npm run package:dir --workspace=apps/hud",
+    "start:app": "open apps/hud/release/mac-arm64/JARVIS.app",
+    "build:voice": "./scripts/build-voice.sh",
+    "install:app": "./scripts/install-app.sh",
+    "logs": "tail -f ~/.jarvis/logs/hud.log ~/.jarvis/logs/orchestrator.log"
+  },
+  "workspaces": [
+    "apps/hud"
+  ],
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}

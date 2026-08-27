@@ -1,0 +1,210 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --jarvis-bg: #000000;
+  /* Gold is reserved for JARVIS himself — the neural core */
+  --jarvis-gold: #ffb545;
+  --jarvis-gold-bright: #ffd98a;
+  --jarvis-ember: #ff8c1a;
+  /* Cyan carries the Stark HUD chrome around him */
+  --jarvis-cyan: #00d4ff;
+  --jarvis-cyan-bright: #7fe9ff;
+  --jarvis-edge: rgba(0, 212, 255, 0.28);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000000;
+  color: var(--jarvis-cyan);
+  font-family: 'Rajdhani', sans-serif;
+}
+
+/* Faint cyan survey grid, drifting slowly over the black field */
+.hud-grid::before {
+  content: '';
+  position: absolute;
+  inset: -60px;
+  background-image:
+    linear-gradient(rgba(0, 212, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 212, 255, 0.045) 1px, transparent 1px);
+  background-size: 54px 54px;
+  pointer-events: none;
+  z-index: 0;
+  animation: grid-drift 24s linear infinite;
+}
+
+@keyframes grid-drift {
+  from { transform: translate(0, 0); }
+  to { transform: translate(54px, 54px); }
+}
+
+.scanlines::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0, 212, 255, 0.022) 2px,
+    rgba(0, 212, 255, 0.022) 4px
+  );
+  pointer-events: none;
+  z-index: 100;
+}
+
+/* Slow bright sweep down the whole display */
+.sweep::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 28%;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 212, 255, 0.05) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 90;
+  animation: sweep-move 7s ease-in-out infinite;
+}
+
+@keyframes sweep-move {
+  0% { transform: translateY(-40%); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(380%); opacity: 0; }
+}
+
+/* The HUD "blocks" that sit on top of the black field */
+.hud-block {
+  position: relative;
+  background: linear-gradient(180deg, rgba(0, 212, 255, 0.055) 0%, rgba(0, 140, 200, 0.015) 100%);
+  border: 1px solid var(--jarvis-edge);
+  backdrop-filter: blur(10px);
+  box-shadow:
+    0 0 24px rgba(0, 212, 255, 0.08),
+    inset 0 0 40px rgba(0, 160, 220, 0.03);
+}
+
+/* Bracketed corners, as on the film HUDs */
+.hud-block::before,
+.hud-block::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-color: var(--jarvis-cyan);
+  pointer-events: none;
+  animation: bracket-pulse 3.5s ease-in-out infinite;
+}
+
+.hud-block::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid;
+  border-left: 2px solid;
+}
+
+.hud-block::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid;
+  border-right: 2px solid;
+  animation-delay: 1.75s;
+}
+
+@keyframes bracket-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+/* Retained so any older markup keeps its treatment */
+.glass-panel {
+  background: linear-gradient(180deg, rgba(0, 212, 255, 0.055) 0%, rgba(0, 140, 200, 0.015) 100%);
+  border: 1px solid var(--jarvis-edge);
+  backdrop-filter: blur(10px);
+}
+
+.block-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: rgba(127, 233, 255, 0.8);
+  border-bottom: 1px solid rgba(0, 212, 255, 0.16);
+  padding-bottom: 0.5rem;
+}
+
+.block-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(0, 212, 255, 0.4), transparent);
+}
+
+.glow-text {
+  text-shadow: 0 0 12px rgba(0, 212, 255, 0.75), 0 0 28px rgba(0, 160, 220, 0.35);
+}
+
+.glow-text-gold {
+  text-shadow: 0 0 12px rgba(255, 181, 69, 0.8), 0 0 28px rgba(255, 140, 26, 0.4);
+}
+
+@keyframes pulse-glow {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.02); }
+}
+
+@keyframes rotate-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes rotate-reverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 2s ease-in-out infinite;
+}
+
+.animate-rotate-slow {
+  animation: rotate-slow 20s linear infinite;
+}
+
+.animate-rotate-reverse {
+  animation: rotate-reverse 32s linear infinite;
+}
+
+/* Keep the neural core optically centered on large / fullscreen displays */
+.hud-core-scale {
+  transform: scale(clamp(0.88, (100vmin - 260px) / 520, 1.18));
+  transform-origin: center center;
+}
+
+/* Cyan scrollbars inside the blocks */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(0, 212, 255, 0.05);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 212, 255, 0.28);
+  border-radius: 3px;
+}

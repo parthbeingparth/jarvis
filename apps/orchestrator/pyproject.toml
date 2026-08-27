@@ -1,0 +1,37 @@
+[project]
+name = "jarvis-orchestrator"
+version = "0.1.0"
+description = "JARVIS FastAPI orchestrator"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "httpx>=0.27",
+    "pydantic>=2.0",
+    "websockets>=13.0",
+    "psutil>=6.0",
+    "keyring>=25.0",
+    "langchain-core>=0.3",
+    "langchain-ollama>=0.3",
+    "langgraph>=0.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.24"]
+# On-device neural speech (Apple Silicon only). Without these JARVIS falls back
+# to the macOS `say` voices. The spaCy model misaki needs is fetched by
+# scripts/bootstrap/setup.py, since it isn't on PyPI.
+voice = ["mlx-audio>=0.4.8", "misaki[en]>=0.9.4", "scipy>=1.14"]
+browser = ["playwright>=1.49"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["jarvis_orchestrator*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

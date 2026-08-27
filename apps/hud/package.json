@@ -1,0 +1,115 @@
+{
+  "name": "jarvis-hud",
+  "version": "0.1.0",
+  "private": true,
+  "description": "JARVIS — Iron Man AI Assistant",
+  "author": "JARVIS",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "dev:electron": "concurrently \"vite\" \"wait-on http://localhost:5174 && electron .\"",
+    "build": "tsc && vite build && tsc -p tsconfig.electron.json",
+    "package": "npm run build && electron-builder --mac",
+    "package:dir": "npm run build && electron-builder --mac dir"
+  },
+  "build": {
+    "appId": "com.jarvis.assistant",
+    "productName": "JARVIS",
+    "electronVersion": "33.4.11",
+    "copyright": "Copyright © 2026 JARVIS",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "afterSign": "../../scripts/notarize.cjs",
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "darkModeSupport": true,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "JARVIS listens for your spoken commands.",
+        "NSSpeechRecognitionUsageDescription": "JARVIS transcribes your speech on-device to understand commands.",
+        "NSAppleEventsUsageDescription": "JARVIS controls Spotify and macOS through Automation so he can play music and click menus for you.",
+        "NSLocationWhenInUseUsageDescription": "JARVIS uses your location to report local weather.",
+        "NSScreenCaptureUsageDescription": "JARVIS captures the display when you ask him to look at the screen."
+      }
+    },
+    "dmg": {
+      "title": "JARVIS",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../../.build/voice/JarvisListen.app",
+        "to": "voice/JarvisListen.app",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../../scripts/packaged",
+        "to": "scripts",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "^1.1.4",
+    "framer-motion": "^11.15.0",
+    "gsap": "^3.12.5",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.0",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "wait-on": "^8.0.1"
+  }
+}
