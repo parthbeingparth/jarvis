@@ -51,14 +51,27 @@ class HealthMonitor:
         )
         network = await probe_network()
 
+        # `voice_connected` used to reflect only "an HUD sent voice_connect over
+        # WS", which drifted from what the field looks like it means. Now it
+        # tracks the actual STT service readiness — the answer people expect
+        # when they check /api/health.
+        try:
+            from jarvis_orchestrator.voice import stt as _stt
+            voice_up = bool((await _stt.status()).get("ready"))
+        except Exception:
+            voice_up = self.voice_connected
+
         return HealthStatus(
             ollama_available=ollama_up,
             model_loaded=model_loaded,
-            cpu_percent=psutil.cpu_percent(interval=0.1),
+            # interval=None returns the delta since the last call (or 0 on first
+            # call) without blocking. The 100 ms sleep the previous form paid on
+            # every /api/health added up to seconds of boot-time HUD polling.
+            cpu_percent=psutil.cpu_percent(interval=None),
             memory_percent=mem.percent,
             memory_used_gb=round(mem.used / (1024**3), 1),
             memory_total_gb=round(mem.total / (1024**3), 1),
-            voice_connected=self.voice_connected,
+            voice_connected=voice_up,
             orchestrator_status="online",
             net_ok=bool(network.get("ok")),
             net_usable=bool(network.get("usable")),

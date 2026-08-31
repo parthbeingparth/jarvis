@@ -88,7 +88,7 @@ export default function App() {
               return await apiFetch(path);
             } catch (error) {
               lastError = error;
-              await new Promise((resolve) => setTimeout(resolve, 400));
+              await new Promise((resolve) => setTimeout(resolve, 200));
             }
           }
           throw lastError ?? new Error(`JARVIS startup timed out at ${path}`);
@@ -118,7 +118,7 @@ export default function App() {
                 line: `ORCHESTRATOR  bringing runtime online · probe ${attempt}`,
               });
             }
-            await new Promise((r) => setTimeout(r, 400));
+            await new Promise((r) => setTimeout(r, 200));
           }
         }
         if (!healthOk) {

@@ -28,7 +28,7 @@ from jarvis_orchestrator import boot as boot_mod
 from jarvis_orchestrator.capabilities.catalog import list_public
 from jarvis_orchestrator.health.monitor import HealthMonitor
 from jarvis_orchestrator.llm import router
-from jarvis_orchestrator.voice import neural_tts, stt, tts
+from jarvis_orchestrator.voice import audio_focus, neural_tts, stt, tts
 from jarvis_orchestrator.voice.wake import WakeWordService
 from jarvis_orchestrator.watch.our import (
     active_alerts,
@@ -93,9 +93,12 @@ async def lifespan(app: FastAPI):
     set_notifier(_broadcast)
     set_handlers(_broadcast, _our_speak)
     asyncio.create_task(_health_broadcast_loop())
-    await start_agent_worker()
-    await start_supervisor()
-    await start_our()
+    # These functions internally create_task; awaiting them adds no ordering
+    # guarantee and just delays the lifespan yield. Fire-and-forget so uvicorn
+    # signals ready as soon as possible.
+    await start_agent_worker()  # keep awaited: creates the SQLite table
+    asyncio.create_task(start_supervisor())
+    asyncio.create_task(start_our())
     boot_mod.on_boot_log = _broadcast_boot_log
     neural_tts.on_ready = _flush_queued_greeting
     asyncio.create_task(_announce_boot())
@@ -109,6 +112,7 @@ async def lifespan(app: FastAPI):
     # second, which clipped the beginning of whatever the user said
     asyncio.create_task(_start_voice_services())
     asyncio.create_task(_keep_models_warm())
+    asyncio.create_task(_precompile_agents())
     try:
         yield
     finally:
@@ -204,15 +208,82 @@ async def _handle_wake_command(command: str) -> None:
     await _converse(command, None, broadcast_reply=True)
 
 
-async def _keep_models_warm() -> None:
-    """Hold the voice model in memory for the life of the session.
+async def _precompile_agents() -> None:
+    """Build ChatOllama + LangGraph agents up front for both routes.
 
-    The deliberate/tool model (Gemma on 18GB) is loaded lazily on first use so
-    it does not evict the 4B in the middle of small talk.
+    First tool turn used to pay ~1–2 s for `bind_tools` + graph.compile() even
+    once Ollama was warm. Doing it during boot pushes that cost off the user's
+    critical path.
     """
+    from jarvis_orchestrator.agent.graph import precompile_agents
+
+    config = load_config()
+    routes = [(config.quick_model, config.max_reply_tokens),
+              (config.model, config.max_reply_tokens)]
+    if config.fallback_model and config.fallback_model not in {config.quick_model, config.model}:
+        routes.append((config.fallback_model, config.max_reply_tokens))
+    try:
+        # bound_tools + compile are synchronous but they hit ChatOllama's init
+        # path which does a schema probe against Ollama. Run in the default
+        # executor so we do not block the event loop.
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, precompile_agents, agent.memory, routes)
+        logger.info("Precompiled agents: %s", [r[0] for r in routes])
+    except Exception as exc:
+        logger.warning("Agent precompile failed: %s", exc)
+
+
+async def _keep_models_warm() -> None:
+    """Hold both models resident on machines with room for both.
+
+    Below 16 GB the deliberate model would evict the quick and the first small-
+    talk turn after a tool call would pay the reload. On 16 GB+ we warm both up
+    front so the first tool turn does not pay the 15–25 s Ollama load penalty.
+
+    Kokoro/MLX loads the neural voice via mmap; loading a 9 GB Ollama model at
+    the same time thrashes RAM and pushes Kokoro from ~0.5 s to 90+ s. Hold the
+    deliberate model until the first neural utterance has actually rendered (or
+    a hard 45 s deadline), then warm gemma in the background. Waiting on
+    `is_ready()` was not enough: that flips before the first render, which is
+    the expensive one — pipeline build, voice load and Metal compile — so gemma
+    still landed on top of the greeting.
+    """
+    from jarvis_core.model_selector import detect_ram_gb
+
+    config = load_config()
+    ram = detect_ram_gb()
+    both = ram >= 16 and config.model != config.quick_model
+
+    # Warm the quick model straight away — it's small, so it doesn't compete
+    # meaningfully with Kokoro's mmap paging.
+    try:
+        await agent.ollama.warm([config.quick_model])
+    except Exception:
+        pass
+
+    if both:
+        started = asyncio.get_running_loop().time()
+        deadline = started + 45.0
+        while asyncio.get_running_loop().time() < deadline:
+            if neural_tts.has_rendered() or neural_tts.is_failed():
+                break
+            await asyncio.sleep(0.5)
+        waited = asyncio.get_running_loop().time() - started
+        logger.info(
+            "Warming %s after %.1fs (first utterance rendered=%s)",
+            config.model,
+            waited,
+            neural_tts.has_rendered(),
+        )
+        try:
+            await agent.ollama.warm([config.model])
+        except Exception:
+            pass
+
     while True:
         try:
-            await agent.ollama.warm()
+            targets = [config.quick_model, config.model] if both else None
+            await agent.ollama.warm(targets)
         except Exception:
             pass
         await asyncio.sleep(600)
@@ -552,6 +623,9 @@ async def listen(body: ListenRequest):
     # Silence JARVIS first. The microphone hears the speakers, so listening while
     # he talks transcribes his own reply back as if the user had said it.
     await tts.stop()
+    # Duck Spotify so music doesn't drown the user's voice. No-op if Spotify
+    # isn't playing.
+    await audio_focus.duck()
 
     await _broadcast({"type": "voice_state", "state": "listening"})
 
@@ -563,9 +637,23 @@ async def listen(body: ListenRequest):
             timeout=body.timeout, locale=body.locale, on_partial=on_partial
         )
     finally:
+        await audio_focus.restore()
         await _broadcast({"type": "transcript_partial", "text": ""})
         await _broadcast({"type": "voice_state", "state": "idle"})
         await wake_service.resume()
+
+    # When the mic gave us nothing, tell the user out loud — a silent HUD flash
+    # after they clicked mic feels broken. Speak it via the neural engine on the
+    # same code path a normal reply uses.
+    if not (result.get("transcript") or "").strip():
+        reason = (result.get("reason") or "").lower()
+        if "timed out" in reason or "did not respond" in reason:
+            phrase = "I'm still listening, sir. Try again when you're ready."
+        elif "unavailable" in reason or "closed the connection" in reason:
+            phrase = "Speech recognition is unavailable right now, sir."
+        else:
+            phrase = "I didn't catch that, sir."
+        asyncio.create_task(_our_speak(phrase))
 
     return result
 
@@ -892,10 +980,36 @@ async def _broadcast(payload: dict[str, Any]) -> None:
 
 
 async def _health_broadcast_loop() -> None:
+    """Push health, capabilities, and agent tasks over WS so the HUD stops polling.
+
+    Before this loop the HUD polled `/api/capabilities` every 2.5 s and
+    `/api/agents/tasks?limit=6` every 4 s per client — hundreds of requests per
+    session for state that changes rarely. Now the orchestrator broadcasts a
+    snapshot only when it differs from the previous one.
+    """
+    last_caps: str | None = None
+    last_tasks: str | None = None
     while True:
         if connected_clients:
             status = await health_monitor.check()
             await _broadcast({"type": "health", "data": status.to_dict()})
+            try:
+                caps = await list_public()
+                caps_json = json.dumps(caps, sort_keys=True)
+                if caps_json != last_caps:
+                    last_caps = caps_json
+                    await _broadcast({"type": "capabilities", "capabilities": caps})
+            except Exception:
+                pass
+            try:
+                from jarvis_orchestrator.integrations.agent_registry import list_tasks_snapshot
+                tasks = list_tasks_snapshot(limit=6)
+                tasks_json = json.dumps(tasks, sort_keys=True)
+                if tasks_json != last_tasks:
+                    last_tasks = tasks_json
+                    await _broadcast({"type": "agent_tasks", "tasks": tasks})
+            except Exception:
+                pass
         await asyncio.sleep(5)
 
 

@@ -546,6 +546,18 @@ async def _type_via_helper(text: str, *, submits: int = 2, down: int = 0) -> tup
     return process.returncode or 0, detail
 
 
+async def _refocus_jarvis(delay: float = 0.8) -> None:
+    """Bring JARVIS.app back to the front after Spotify steals focus."""
+    try:
+        await asyncio.sleep(delay)
+        await asyncio.create_subprocess_exec(
+            "osascript", "-e", 'tell application "JARVIS" to activate',
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+
 async def _osascript(script: str, timeout: float = _OSASCRIPT_TIMEOUT) -> tuple[int, str]:
     process = await asyncio.create_subprocess_exec(
         "osascript",
@@ -698,15 +710,47 @@ class SpotifyCapability(Capability):
         self.learn(tool, kwargs, ok="error" not in result)
         return result
 
-    async def _ensure_running(self) -> None:
+    async def _ensure_running(self, ready_deadline: float = 8.0) -> None:
+        """Launch Spotify.app if needed and wait until it answers AppleScript.
+
+        A cold Spotify.app (Electron) takes 2–5 s after `open -a` before its
+        AppleScript dictionary is loaded — long enough that a following
+        `play track` fires into a black hole. `_fire_play_uri`'s built-in
+        0.35 s retry does not cover this. Poll `player state` (any script that
+        talks to the app object works) until it responds or the deadline hits.
+        """
         probe = await _osascript(
             'tell application "System Events" to (name of processes) contains "Spotify"',
             timeout=4.0,
         )
         if probe[1].lower() == "true":
-            return
-        await asyncio.create_subprocess_exec("open", "-a", "Spotify")
-        await asyncio.sleep(3.0)
+            # Even a running Spotify can be mid-restart. Confirm dictionary ready.
+            code, _ = await _osascript(
+                'tell application "Spotify" to get player state', timeout=2.0
+            )
+            if code == 0:
+                return
+        else:
+            await asyncio.create_subprocess_exec("open", "-a", "Spotify")
+
+        started = time.monotonic()
+        delay = 0.4
+        while time.monotonic() - started < ready_deadline:
+            await asyncio.sleep(delay)
+            code, _ = await _osascript(
+                'tell application "Spotify" to get player state', timeout=2.0
+            )
+            if code == 0:
+                logger.info(
+                    "Spotify AppleScript ready after %.2fs",
+                    time.monotonic() - started,
+                )
+                return
+            delay = min(delay * 1.4, 1.2)
+        logger.warning(
+            "Spotify AppleScript not ready after %.1fs — attempting play anyway",
+            ready_deadline,
+        )
 
     async def _activate(self) -> None:
         await self._ensure_running()
@@ -763,7 +807,13 @@ class SpotifyCapability(Capability):
         return await self._read_track(timeout=_TRACK_POLL_TIMEOUT)
 
     async def _fire_play_uri(self, uri: str) -> None:
-        """Issue play in the background — do not block converse on AppleScript launch time."""
+        """Issue play in the background — do not block converse on AppleScript launch time.
+
+        Includes a longer retry loop for cold Spotify: after `launch`, the app
+        can accept `play track` before its audio pipeline is truly ready, so
+        the first request silently no-ops. Retry twice with growing delays if
+        `player state` still isn't `playing`.
+        """
         logger.info("Spotify play via URI %s", uri)
 
         async def _run() -> None:
@@ -775,12 +825,19 @@ class SpotifyCapability(Capability):
                   delay 0.35
                   try
                     if player state is not playing then
+                      delay 0.9
+                      play track "{uri}"
+                    end if
+                  end try
+                  delay 0.5
+                  try
+                    if player state is not playing then
                       play track "{uri}"
                     end if
                   end try
                 end tell
                 ''',
-                timeout=_OSASCRIPT_TIMEOUT,
+                timeout=_OSASCRIPT_TIMEOUT + 2.0,
             )
             if code != 0:
                 logger.warning("Spotify background play finished code=%s detail=%s", code, detail)
@@ -852,11 +909,16 @@ class SpotifyCapability(Capability):
                 )
             }
         logger.info("Spotify play search_term=%s uri=%s", term, uri)
+        # Wait for Spotify's AppleScript dictionary before firing `play track`.
+        # A cold Spotify.app previously swallowed the request silently.
+        await self._ensure_running()
         before_artist, before_track, before_playing = await self._current_track_quick()
         await self._fire_play_uri(uri)
+        # Give cold-start playback headroom on top of the normal poll budget.
+        cold_pad = max(0.0, (time.monotonic() - started) - 0.5)
         ok, spoken, artist, track = await self._wait_for_playback(
             term,
-            deadline=started + _PLAY_POLL_BUDGET,
+            deadline=started + _PLAY_POLL_BUDGET + cold_pad,
             before_artist=before_artist,
             before_track=before_track,
             before_playing=before_playing,
@@ -867,6 +929,9 @@ class SpotifyCapability(Capability):
             return {"error": "Spotify opened but did not start the track. Ask me again."}
         spoken = spoken or playback_label(artist, track) or requested_name(term) or term
         logger.info("Spotify play confirmed in %.0fms playback=%s", elapsed * 1000, spoken)
+        # Spotify's first launch pulls its window to the front; bring JARVIS
+        # back so the user's next glance sees the HUD, not the Spotify app.
+        asyncio.create_task(_refocus_jarvis(delay=0.8))
         return {
             "ok": True,
             "query": term,

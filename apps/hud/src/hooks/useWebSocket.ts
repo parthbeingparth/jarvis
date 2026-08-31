@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { useJarvisStore, type HealthData, type OurAlert, type SelfDevTask, type VoiceState, type DiagRun, type BootLogEntry } from '../store/jarvisStore';
+import { useJarvisStore, type AgentTask, type CapabilityInfo, type HealthData, type OurAlert, type SelfDevTask, type VoiceState, type DiagRun, type BootLogEntry } from '../store/jarvisStore';
 import { orchestratorHttp, orchestratorWs } from '../lib/api';
 
 /**
@@ -81,6 +81,16 @@ function handleEvent(msg: Record<string, unknown>): void {
         summary: typeof msg.summary === 'string' ? msg.summary : '',
         checks: Array.isArray(msg.checks) ? (msg.checks as DiagRun['checks']) : [],
       });
+      break;
+    case 'capabilities':
+      if (Array.isArray(msg.capabilities)) {
+        store.setCapabilities(msg.capabilities as CapabilityInfo[]);
+      }
+      break;
+    case 'agent_tasks':
+      if (Array.isArray(msg.tasks)) {
+        store.setAgentTasks(msg.tasks as AgentTask[]);
+      }
       break;
     case 'boot_log':
       if (typeof msg.line === 'string') {

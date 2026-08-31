@@ -36,7 +36,7 @@ _TOOLISH = re.compile(
     r"email|emails|inbox|gmail|calendar|meeting|schedule|appointment|"
     r"github|pull requests?|notifications?|repos?|issues?|"
     r"remember|recall|earlier|last time|what did i|you said|we talked|"
-    r"spotify|linkedin|integrate with|self.?develop|"
+    r"spotify|linkedin|integrate with|self.?develop|self.?development(?: status)?|"
     r"improve yourself|develop yourself|build yourself|add (?:a )?capability|"
     r"diagnostics?|run diagnostics|full diagnostics|check systems?|"
     r"check capabilities?|launch|screenshot|screen|desktop|"
@@ -44,10 +44,13 @@ _TOOLISH = re.compile(
     r"(?:pause|resume|skip|next|previous|quit|close|volume|louder|quieter) .{0,30}(?:spotify|music|track|song|playback)|"
     r"(?:what(?:'s| is) playing|now playing|current track)|"
     r"application|what's on my|what is on my|look at (?:my |the )?screen|"
-    r"application|what's on my|what is on my|look at (?:my |the )?screen|"
     r"build(?:ing)? .{0,60}(?:app|application|website|project|site)|"
     r"create .{0,40}(?:app|application|website|project|site)|"
-    r"make .{0,40}(?:app|application|website|project)|workshop|http"
+    r"make .{0,40}(?:app|application|website|project)|workshop|http|"
+    r"(?:find|show me|list|search for|search)\s+.{0,80}?\b(?:in|near|around|close to|at)\b\s+\w+|"
+    r"where (?:can|are|is)\s+.{0,60}\b(?:shop|store|place|restaurant|cafe|bar|hotel|market|clinic|dealer|dealership|buy|purchase|get|find)\b|"
+    r"best\s+.{0,60}\b(?:in|near|around)\b\s+\w+|"
+    r"top(?:\s+\d+)?\s+.{0,60}\b(?:in|near|around)\b\s+\w+"
     r")\b",
     re.IGNORECASE,
 )
@@ -148,6 +151,42 @@ def _compile_agent(model: BaseChatModel, tools: list) -> Any:
     return graph.compile()
 
 
+# Compiled agents are cached by model+token-budget. The tool set is stable
+# after startup (bound_tools closes over one MemoryStore), so binding tools and
+# building the StateGraph once amortises across every turn.
+_AGENT_CACHE: dict[tuple[str, int], Any] = {}
+_MODEL_CACHE: dict[tuple[str, int], BaseChatModel] = {}
+
+
+def precompile_agents(store: MemoryStore, models: list[tuple[str, int]]) -> None:
+    """Prebuild ChatOllama + compiled StateGraph for each (model, max_tokens).
+
+    Called once from the lifespan so the first tool turn skips ~1–2 s of
+    ChatOllama init + LangGraph graph compilation.
+    """
+    tools = bound_tools(store)
+    for model_name, max_tokens in models:
+        key = (model_name, max_tokens)
+        if key in _AGENT_CACHE:
+            continue
+        model = _chat_model(model_name, max_tokens, None)
+        _MODEL_CACHE[key] = model
+        _AGENT_CACHE[key] = _compile_agent(model, tools)
+
+
+def _cached_agent(
+    model_name: str, max_tokens: int, llm: BaseChatModel | None, tools: list
+) -> tuple[BaseChatModel, Any]:
+    if llm is not None:
+        return llm, _compile_agent(llm, tools)
+    key = (model_name, max_tokens)
+    if key not in _AGENT_CACHE:
+        model = _chat_model(model_name, max_tokens, None)
+        _MODEL_CACHE[key] = model
+        _AGENT_CACHE[key] = _compile_agent(model, tools)
+    return _MODEL_CACHE[key], _AGENT_CACHE[key]
+
+
 async def _invoke_tools(
     *,
     route: router.Route,
@@ -158,8 +197,7 @@ async def _invoke_tools(
 ) -> tuple[str, bool]:
     config = load_config()
     tools = bound_tools(store)
-    model = _chat_model(route.model, route.max_tokens, llm)
-    graph = _compile_agent(model, tools)
+    model, graph = _cached_agent(route.model, route.max_tokens, llm, tools)
     history: list[BaseMessage] = [SystemMessage(content=route.system_prompt)]
     history.extend(_history_messages(session))
     try:

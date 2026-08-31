@@ -25,39 +25,31 @@ export function CommandPanel({ onOpenSettings }: CommandPanelProps) {
   useEffect(() => {
     let cancelled = false;
 
-    const loadConfig = async () => {
+    // One initial fetch for immediate paint. After this the WebSocket pushes
+    // capability + mute updates from the orchestrator; no interval polling.
+    void (async () => {
       try {
-        const response = await fetch(`${orchestratorHttp()}/api/config`);
-        if (!response.ok || cancelled) return;
-        const config = await response.json();
-        if (!cancelled) setMuted(Boolean(config.muted));
+        const configResp = await fetch(`${orchestratorHttp()}/api/config`);
+        if (configResp.ok && !cancelled) {
+          const config = await configResp.json();
+          setMuted(Boolean(config.muted));
+        }
       } catch {
-        // retry is handled by the capability polling loop
+        /* WS will provide state once connected */
       }
-    };
-
-    const loadCapabilities = async () => {
       try {
-        const response = await fetch(`${orchestratorHttp()}/api/capabilities`);
-        if (!response.ok || cancelled) return false;
-        const body = await response.json();
-        if (!cancelled) setCapabilities((body.capabilities || []) as CapabilityInfo[]);
-        return true;
+        const capsResp = await fetch(`${orchestratorHttp()}/api/capabilities`);
+        if (capsResp.ok && !cancelled) {
+          const body = await capsResp.json();
+          setCapabilities((body.capabilities || []) as CapabilityInfo[]);
+        }
       } catch {
-        return false;
+        /* WS will provide state once connected */
       }
-    };
-
-    void loadConfig();
-    const poll = () => {
-      if (!cancelled) void loadCapabilities();
-    };
-    poll();
-    const interval = setInterval(poll, 2500);
+    })();
 
     return () => {
       cancelled = true;
-      clearInterval(interval);
     };
   }, [setMuted, setCapabilities]);
 

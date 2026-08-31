@@ -114,7 +114,9 @@ async function waitForOrchestrator(maxWaitMs: number): Promise<boolean> {
       log('orchestrator', `healthy after ${attempts} attempt(s), ${Date.now() - start}ms`);
       return true;
     }
-    await new Promise((r) => setTimeout(r, 500));
+    // 250ms poll (was 500ms): halves the average time between "uvicorn ready"
+    // and "HUD sees it", which used to cost ~250ms on a warm boot.
+    await new Promise((r) => setTimeout(r, 250));
   }
   log('orchestrator', `not healthy after ${attempts} attempt(s)`);
   return false;
@@ -241,6 +243,11 @@ function createWindow(): void {
     backgroundColor: '#0a0e17',
     titleBarStyle: 'hiddenInset',
     title: 'JARVIS',
+    // Native macOS fullscreen (green-button behavior): dedicated Space, menu
+    // bar hides on hover, cinematic transition. `simpleFullscreen` was tried
+    // first but that mode floats the window over the desktop instead of
+    // taking over the display, which felt like a normal app not a HUD.
+    fullscreen: true,
     webPreferences: {
       contextIsolation: true,
       sandbox: true,
@@ -286,8 +293,10 @@ app.whenReady().then(async () => {
 
   if (!isDev) registerJarvisProtocol();
 
+  // Parallelize: startOrchestrator only spawns a bash script — no reason to
+  // await it. The window can paint while Python is still booting.
   createWindow();
-  await startOrchestrator();
+  void startOrchestrator();
   void waitForOrchestrator(30000);
 
   app.on('activate', () => {

@@ -267,14 +267,19 @@ async def run_agent(agent_id: str, body: AgentRunRequest):
     return {"status": "queued", "task_id": task_id}
 
 
-@agent_router.get("/tasks")
-async def list_tasks(limit: int = 50):
+def list_tasks_snapshot(limit: int = 6) -> list[dict[str, Any]]:
+    """Synchronous list used by the WebSocket broadcaster (no HTTP overhead)."""
     with _connect() as connection:
         rows = connection.execute(
             "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?",
             (min(200, max(1, limit)),),
         ).fetchall()
-    return {"tasks": [_public(dict(row)) for row in rows]}
+    return [_public(dict(row)) for row in rows]
+
+
+@agent_router.get("/tasks")
+async def list_tasks(limit: int = 50):
+    return {"tasks": list_tasks_snapshot(limit=limit)}
 
 
 @agent_router.get("/tasks/{task_id}")

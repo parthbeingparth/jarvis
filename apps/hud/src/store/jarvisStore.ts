@@ -59,6 +59,13 @@ export interface CapabilityInfo {
   tools: string[];
 }
 
+export interface AgentTask {
+  id: string;
+  agent_id: string;
+  status: string;
+  error?: string | null;
+}
+
 export interface SelfDevTask {
   id?: string;
   goal?: string;
@@ -153,6 +160,7 @@ interface JarvisStore {
   /** Full caption of the line currently being spoken; cleared when speech ends. */
   subtitle: string;
   capabilities: CapabilityInfo[];
+  agentTasks: AgentTask[];
   selfDevTask: SelfDevTask | null;
   expectingInput: boolean;
   preflightReady: boolean;
@@ -189,6 +197,7 @@ interface JarvisStore {
   setLatestReply: (text: string) => void;
   setSubtitle: (text: string) => void;
   setCapabilities: (capabilities: CapabilityInfo[]) => void;
+  setAgentTasks: (tasks: AgentTask[]) => void;
   setSelfDevTask: (task: SelfDevTask | null) => void;
   setExpectingInput: (value: boolean) => void;
   setPreflight: (ready: boolean, issues: PreflightIssue[], summary: string) => void;
@@ -222,6 +231,7 @@ export const useJarvisStore = create<JarvisStore>((set) => ({
   latestReply: '',
   subtitle: '',
   capabilities: [],
+  agentTasks: [],
   selfDevTask: null,
   expectingInput: false,
   preflightReady: true,
@@ -293,6 +303,7 @@ export const useJarvisStore = create<JarvisStore>((set) => ({
   setLatestReply: (latestReply) => set({ latestReply }),
   setSubtitle: (subtitle) => set({ subtitle }),
   setCapabilities: (capabilities) => set({ capabilities }),
+  setAgentTasks: (agentTasks) => set({ agentTasks }),
   setSelfDevTask: (selfDevTask) => set({ selfDevTask }),
   setExpectingInput: (expectingInput) => set({ expectingInput }),
   setPreflight: (preflightReady, preflightIssues, preflightSummary) =>

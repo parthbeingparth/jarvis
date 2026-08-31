@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import platform
 import re
 import tempfile
@@ -47,6 +48,11 @@ BRITISH_MALE_VOICES = ["bm_daniel", "bm_fable", "bm_lewis", "bm_george"]
 
 _model: Any = None
 _warm = False
+# True once a first waveform exists. The first render is far more expensive than
+# later ones (pipeline build, voice load, Metal kernel compile), so anything that
+# competes for RAM has to stay out of the way until this flips, not merely until
+# the weights are loaded.
+_rendered = False
 _load_failed = False
 _mlx_ok: bool | None = None
 _load_started_at: float | None = None
@@ -74,12 +80,75 @@ def is_supported() -> bool:
     return _mlx_ok
 
 
+# The voice packs live in a second repo that KokoroPipeline snapshot_downloads
+# on the first render, so both have to be cached before we can go offline.
+VOICE_REPO_ID = "prince-canuma/Kokoro-82M"
+
+
+def _hf_snapshot_dir(repo_id: str) -> Path | None:
+    """The cached snapshot directory for a repo, or None if nothing is cached.
+
+    Read straight off the cache layout rather than through `snapshot_download`:
+    these repos were fetched with `allow_patterns`, so the Hub considers the
+    snapshot "incomplete" and refuses to resolve it offline even though every
+    file Kokoro needs is on disk.
+    """
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    root = Path(HF_HUB_CACHE) / f"models--{repo_id.replace('/', '--')}"
+    ref = root / "refs" / "main"
+    if ref.is_file():
+        candidate = root / "snapshots" / ref.read_text().strip()
+        if candidate.is_dir():
+            return candidate
+    snapshots = sorted(p for p in (root / "snapshots").glob("*") if p.is_dir())
+    return snapshots[-1] if snapshots else None
+
+
+def _pin_hf_offline(model_id: str) -> Path | None:
+    """Cut Hugging Face out of the speak path once the weights are on disk.
+
+    `load_model` and KokoroPipeline both call `snapshot_download`, which reaches
+    huggingface.co for revision metadata even when every file is cached. That
+    request is normally 0.3s, but when the Hub is slow or half-reachable it
+    hangs on the connect timeout: a boot that logged no HF response at all sat
+    at "Neural TTS still loading" for 95s and the greeting never fired. Nothing
+    about speaking needs the network, so pin the Hub to the local cache.
+
+    Returns the local model directory when offline mode is on. If either repo
+    is missing we leave the Hub reachable so it can still be fetched, but with
+    short timeouts so a stall costs seconds instead of minutes.
+    """
+    import huggingface_hub.constants as hf_constants
+
+    model_dir = _hf_snapshot_dir(model_id)
+    if model_dir and (model_dir / "config.json").is_file() and _hf_snapshot_dir(VOICE_REPO_ID):
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        # The env var is only read at import time; the module attribute is what
+        # snapshot_download actually checks, and hub may already be imported.
+        hf_constants.HF_HUB_OFFLINE = True
+        logger.info("Hugging Face pinned to local cache (offline)")
+        return model_dir
+
+    os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "3")
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "10")
+    hf_constants.HF_HUB_ETAG_TIMEOUT = 3
+    hf_constants.HF_HUB_DOWNLOAD_TIMEOUT = 10
+    logger.warning("Kokoro weights not fully cached; allowing Hub download with short timeouts")
+    return None
+
+
 def _load_model_sync(model_id: str) -> Any:
     logger.info("Neural TTS worker importing mlx-audio")
+    model_dir = _pin_hf_offline(model_id)
     from mlx_audio.tts.utils import load_model
 
-    logger.info("Neural TTS worker calling load_model(%s)", model_id)
-    model = load_model(model_id)
+    # mlx-audio returns an existing path untouched, so handing it the resolved
+    # directory skips its download branch entirely. Voices still load by repo
+    # id inside KokoroPipeline, which offline mode serves from the same cache.
+    target: Any = model_dir or model_id
+    logger.info("Neural TTS worker calling load_model(%s)", target)
+    model = load_model(target)
     logger.info("Neural TTS worker load_model returned")
     return model
 
@@ -131,6 +200,11 @@ def is_ready() -> bool:
 
 def is_failed() -> bool:
     return _load_failed
+
+
+def has_rendered() -> bool:
+    """True once the first utterance has been synthesised."""
+    return _rendered
 
 
 def is_loading() -> bool:
@@ -191,8 +265,14 @@ async def warm_up() -> None:
 
 
 async def _render(text: str, voice: str, speed: float) -> Any:
+    global _rendered
     async with _render_lock:
-        return await asyncio.to_thread(_render_sync, text, voice, speed)
+        try:
+            return await asyncio.to_thread(_render_sync, text, voice, speed)
+        finally:
+            # Even a failed first render has paid the one-off costs, and callers
+            # waiting on this must never be stranded.
+            _rendered = True
 
 
 def _render_sync(text: str, voice: str, speed: float) -> Any:

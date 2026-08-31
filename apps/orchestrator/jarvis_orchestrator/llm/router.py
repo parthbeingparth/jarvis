@@ -62,6 +62,7 @@ _TOOL_OR_MEMORY = re.compile(
     r"github|pull requests?|notifications?|repos?|issues?|"
     r"remember|recall|earlier|last time|what did i|you said|we talked|"
     r"spotify|linkedin|integrate with|self.?develop|"
+    r"self.?development(?: status)?|"
     r"improve yourself|develop yourself|build yourself|add (?:a )?capability|"
     r"diagnostics?|run diagnostics|full diagnostics|check systems?|"
     r"check capabilities?|launch|screenshot|screen|desktop|"
@@ -69,10 +70,15 @@ _TOOL_OR_MEMORY = re.compile(
     r"(?:pause|resume|skip|next|previous|quit|close|volume|louder|quieter) .{0,30}(?:spotify|music|track|song|playback)|"
     r"(?:what(?:'s| is) playing|now playing|current track)|"
     r"application|what's on my|what is on my|look at (?:my |the )?screen|"
-    r"application|what's on my|what is on my|look at (?:my |the )?screen|"
     r"build(?:ing)? .{0,60}(?:app|application|website|project|site)|"
     r"create .{0,40}(?:app|application|website|project|site)|"
-    r"make .{0,40}(?:app|application|website|project)|workshop|https?://"
+    r"make .{0,40}(?:app|application|website|project)|workshop|https?://|"
+    # "Find the best laptop shops in Delhi", "look for a cafe near Brighton",
+    # "where can I buy X in Y", "top rated Z in W" — all need the browser.
+    r"(?:find|show me|list|search for|search)\s+.{0,80}?\b(?:in|near|around|around here|close to|at)\b\s+\w+|"
+    r"where (?:can|are|is)\s+.{0,60}\b(?:shop|store|place|restaurant|cafe|bar|hotel|market|clinic|dealer|dealership|buy|purchase|get|find)\b|"
+    r"best\s+.{0,60}\b(?:in|near|around)\b\s+\w+|"
+    r"top(?:\s+\d+)?\s+.{0,60}\b(?:in|near|around)\b\s+\w+"
     r")\b",
     re.IGNORECASE,
 )
